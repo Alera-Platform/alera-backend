@@ -1,0 +1,56 @@
+# =============================================================================
+# SENTINEL Backend — Test Image
+# =============================================================================
+#
+# MİMARİ KARARLARI:
+#
+# 1) BASE IMAGE: node:20-bookworm-slim (Debian, GLIBC)
+#    - Alpine DEĞİL — mongodb-memory-server gibi C-bağımlı paketler
+#      Alpine'da resmi olarak desteklenmez (musl libc uyumsuzluğu).
+#    - Production image hâlâ Alpine kullanır (küçük boyut için ideal,
+#      orada mongodb-memory-server YOK).
+#    - Test image'ı için boyut bir öncelik değil — uyumluluk öncelikli.
+#
+# 2) MONGODB ENTEGRASYONU:
+#    - Bu image MongoDB'yi indirmez/kurmaz.
+#    - Testler docker-compose'daki ayrı mongo-test servisine bağlanır.
+#    - Sebep: mongodb-memory-server postinstall ile binary indirip Docker
+#      build'lerinde HANG'e yol açıyordu. Tamamen elimine edildi.
+#
+# 3) DETERMINISTIC BUILD:
+#    - npm ci kullanır (npm install DEĞİL) — package-lock.json'a kilit
+#    - --ignore-scripts YOK — temiz, dürüst kurulum
+#    - Reproducibility: aynı lock dosyası her zaman aynı node_modules
+#
+# 4) NETWORK BAĞIMSIZLIK:
+#    - npm install lifecycle'ında EXTERNAL DOWNLOAD yok
+#    - Build sandbox'lı/airgapped ortamlarda da çalışır
+# =============================================================================
+
+FROM node:20-bookworm-slim
+
+# Çalışma dizini
+WORKDIR /app
+
+# package files'ı önce kopyala — Docker layer cache için optimal
+COPY package*.json ./
+
+# Deterministik kurulum:
+# - npm ci: lock dosyasından SAPMA YOK, hızlı, reproducible
+# - dev dependencies dahil (test araçları gerekli)
+RUN npm ci --include=dev
+
+# TypeScript config + Jest config + kaynak + testler
+COPY tsconfig.json jest.config.js ./
+COPY src ./src
+COPY tests ./tests
+
+# Test ortamı için varsayılan değişkenler
+ENV NODE_ENV=test
+ENV LOG_LEVEL=silent
+# MongoDB servisine bağlantı (docker-compose'da mongo-test servisi)
+ENV MONGODB_TEST_URI=mongodb://mongo-test:27017
+
+# Varsayılan komut: tüm testleri çalıştır
+# Override için: docker compose --profile test run --rm test-runner npm test -- pipeline
+CMD ["npm", "test"]

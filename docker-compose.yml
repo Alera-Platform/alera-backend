@@ -1,0 +1,166 @@
+# ============================================
+# SENTINEL — Tam Stack Docker Compose
+# Backend + MongoDB (+ opsiyonel seed servisleri)
+#
+# TEMEL KULLANIM:
+#   docker compose up -d            -> backend + mongodb baslat
+#   docker compose logs -f backend  -> backend loglarini izle
+#   docker compose ps               -> servis durumlarini gor
+#   docker compose down             -> durdur
+#   docker compose down -v          -> durdur + tum verileri sil
+#
+# VERI OLUSTURMA (backend ayaktayken calistir):
+#   docker compose run --rm seed-admin       -> ilk admin kullaniciyi olustur
+#   docker compose run --rm seed-test-data   -> sahte test verisi olustur
+# ============================================
+
+services:
+  mongodb:
+    image: mongo:7
+    container_name: sentinel-mongodb
+    restart: unless-stopped
+    ports:
+      - '27017:27017'
+    volumes:
+      - mongo_data:/data/db
+    environment:
+      MONGO_INITDB_DATABASE: mobil_guvenlik_platformu
+    healthcheck:
+      test: ['CMD', 'mongosh', '--eval', "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sentinel-backend
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Container agi icinde mongo servisine 'mongodb' adiyla erisilir
+      MONGODB_URI: mongodb://mongodb:27017/mobil_guvenlik_platformu
+      LOG_LEVEL: info
+      # Loglari insan-okunur formatta goster (docker compose logs icin).
+      # Production log toplama sistemi kullanacaksan 'false' yap.
+      LOG_PRETTY: ${LOG_PRETTY:-true}
+      # ONEMLI: Production'da bu secret'i mutlaka degistir!
+      JWT_SECRET: ${JWT_SECRET:-docker-dev-secret-change-me-min-32-characters-long}
+      JWT_EXPIRES_IN: 1d
+      BCRYPT_ROUNDS: 12
+      # Web panelinin origin'i — kendi ortamina gore ayarla
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+  # --------------------------------------------
+  # SEED SERVISLERI
+  #
+  # Bunlar surekli calismaz; sadece "docker compose run" ile
+  # tek seferlik calistirilir. Backend image'ini paylasirlar.
+  #
+  # 'profiles' sayesinde "docker compose up" bunlari BASLATMAZ;
+  # yalnizca acikca cagrildiklarinda calisirlar.
+  # --------------------------------------------
+
+  seed-admin:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ['tools']
+    environment:
+      MONGODB_URI: mongodb://mongodb:27017/mobil_guvenlik_platformu
+      JWT_SECRET: ${JWT_SECRET:-docker-dev-secret-change-me-min-32-characters-long}
+      LOG_LEVEL: info
+      BCRYPT_ROUNDS: 12
+      # Admin bilgileri — istersen burayi degistir veya komut satirinda gec
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@btu.edu.tr}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin1Pass}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    command: ['node', 'dist/scripts/seed-admin.js']
+
+  seed-test-data:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ['tools']
+    environment:
+      MONGODB_URI: mongodb://mongodb:27017/mobil_guvenlik_platformu
+      JWT_SECRET: ${JWT_SECRET:-docker-dev-secret-change-me-min-32-characters-long}
+      LOG_LEVEL: info
+      BCRYPT_ROUNDS: 12
+      TEST_USER_EMAIL: ${TEST_USER_EMAIL:-test@btu.edu.tr}
+      TEST_USER_USERNAME: ${TEST_USER_USERNAME:-testuser}
+      TEST_USER_PASSWORD: ${TEST_USER_PASSWORD:-Test1Pass}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    command: ['node', 'dist/scripts/seed-test-data.js']
+
+  # --------------------------------------------
+  # TEST INFRASTRUCTURE
+  #
+  # Testler için ayrı bir MongoDB instance'ı.
+  # Production verisini (sentinel_mongo_data volume) ETKİLEMEZ.
+  # Memory storage engine kullanarak hızlı çalışır, kalıcı volume yok.
+  # --------------------------------------------
+
+  mongo-test:
+    image: mongo:7
+    profiles: ['test']
+    # tmpfs ile RAM disk üzerinde çalışır — hızlı + temiz
+    tmpfs:
+      - /data/db
+    # Test DB'sine dışarıdan erişim opsiyonel — debug için
+    # ports:
+    #   - '27018:27017'
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  # --------------------------------------------
+  # TEST RUNNER
+  #
+  # Tüm test suite'lerini izole bir konteynerde çalıştırır.
+  # MongoDB için mongo-test servisini kullanır (mongodb-memory-server YOK).
+  #
+  # KULLANIM:
+  #   docker compose --profile test run --rm test-runner
+  #   docker compose --profile test run --rm test-runner npm test -- --testPathPattern=unit
+  #   docker compose --profile test run --rm test-runner npm test -- --testPathPattern=integration
+  #   docker compose --profile test run --rm test-runner npm test -- pipeline
+  #
+  # NOT: Production image (Dockerfile) ile karışmaz — bu konteyner ayrı bir
+  # Dockerfile.test kullanır (Debian-slim, devDependencies, tests/).
+  # --------------------------------------------
+
+  test-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    profiles: ['test']
+    environment:
+      NODE_ENV: test
+      MONGODB_TEST_URI: mongodb://mongo-test:27017
+      JWT_SECRET: test-secret-must-be-at-least-32-characters-long-padding
+      LOG_LEVEL: silent
+      BCRYPT_ROUNDS: 4
+    depends_on:
+      mongo-test:
+        condition: service_healthy
+
+volumes:
+  mongo_data:
+    name: sentinel_mongo_data
