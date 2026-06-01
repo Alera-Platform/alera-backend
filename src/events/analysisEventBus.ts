@@ -23,10 +23,6 @@ import type {
  * SensorReading kaydedildiğinde 'reading' event'i emit edilir.
  * Dinleyiciler asenkron çalışır; ingest tepkisini bloklamaz.
  *
- * AVANTAJ: Decoupling.
- *  - sensor.service ingest mantığını yapar, analiz olduğunu bilmez
- *  - analiz pipeline'ı event'leri dinler
- *  - Faz 4'te WebSocket broadcast aynı event'e dinleyici eklenerek yapılır
  */
 export const analysisEventBus = new EventEmitter();
 
@@ -106,14 +102,26 @@ async function handleAnalysis(input: AnalysisInput): Promise<void> {
   try {
     const results = await analysisRegistry.analyze(input, dbContext);
 
+    if (results.length === 0) return;
+
+    // Alarm oluşturulurken o ANKİ son bilinen konumu yakala ve
+    // metadata'ya GÖM. Böylece alarm, üretildiği andaki konumu KALICI olarak
+    // saklar — sonradan GPS değişse/kaybolsa bile alarm kaydındaki konum
+    // sabit kalır. Bir alarm için bir kez sorgulanır (tüm sonuçlar paylaşır).
+    const lastLocation = await fetchLastKnownLocation(input.deviceId);
+
     for (const result of results) {
+      const metadata = lastLocation
+        ? { ...result.metadata, location: lastLocation }
+        : result.metadata;
+
       const alarm = await alarmService.createAlarm({
         type: result.alarmType,
         severity: result.severity,
         deviceId: input.deviceId,
         userId: input.userId,
         description: result.description,
-        metadata: result.metadata,
+        metadata,
         triggeringReadingId: input.readingId,
         triggeredAt: input.timestamp,
       });
@@ -138,6 +146,36 @@ async function handleAnalysis(input: AnalysisInput): Promise<void> {
       { err, deviceId: input.deviceId.toString() },
       'Analysis pipeline failed',
     );
+  }
+}
+
+/**
+ * Alarm metadata'sına gömmek için kullanılır — alarm anındaki konumu
+ * kalıcı kılar. Konum yoksa null döner.
+ */
+async function fetchLastKnownLocation(
+  deviceId: mongoose.Types.ObjectId,
+): Promise<{ lat: number; lng: number; capturedAt: string } | null> {
+  try {
+    const doc = await SensorReading.findOne({
+      'meta.deviceId': deviceId,
+      'meta.sensorType': 'gps',
+    })
+      .sort({ timestamp: -1 })
+      .lean();
+
+    if (!doc) return null;
+    const data = doc.data as { lat?: number; lng?: number };
+    if (typeof data.lat !== 'number' || typeof data.lng !== 'number') {
+      return null;
+    }
+    return {
+      lat: data.lat,
+      lng: data.lng,
+      capturedAt: doc.timestamp.toISOString(),
+    };
+  } catch {
+    return null;
   }
 }
 

@@ -6,15 +6,6 @@ import { env } from '../config/env.js';
  *
  * API'yi kötüye kullanım ve brute-force saldırılarına karşı korur.
  *
- * MİMARİ KARARI — FACTORY PATTERN:
- *
- * Daha önce limiter'lar modül-yükleme anında oluşturuluyordu (singleton).
- * Bu, test izolasyonunu BOZUYORDU: bir test 10 istek attığında, sonraki
- * test "fresh app" oluştursa bile aynı rate-limit memory store paylaşıyordu.
- *
- * Çözüm: limiter'lar createApp her çağrıldığında YENİ instance üretilir.
- * Her test suite kendi izole rate-limit state'ine sahip olur.
- *
  * SKIP MEKANİZMASI:
  * - Production: limit ASLA atlanmaz
  * - Test (varsayılan): limit atlanır (testler hızlı ardışık istek atar)
@@ -34,6 +25,11 @@ function shouldSkipRateLimit(): boolean {
 /**
  * Genel API rate limiter'ı oluştur.
  * Her createApp çağrısı yeni bir instance alır → test izolasyonu.
+ *
+ * NOT: Sensör telemetrisi (/api/sensor-readings) bu genel limiterdan
+ * MUAFTIR — kendi yüksek-tavanlı sensorLimiter'ını kullanır. Express
+ * middleware eşleşmesinde '/api' kuralı sensör path'iyle de eşleştiği
+ * için, burada açıkça atlıyoruz (çift limit uygulanmasını önler).
  */
 export function createGeneralLimiter(): RateLimitRequestHandler {
   return rateLimit({
@@ -41,7 +37,11 @@ export function createGeneralLimiter(): RateLimitRequestHandler {
     max: 300,
     standardHeaders: true,
     legacyHeaders: false,
-    skip: shouldSkipRateLimit,
+    skip: (req): boolean => {
+      if (shouldSkipRateLimit()) return true;
+      // Sensör telemetrisi genel limitten muaf (kendi limiteri var)
+      return req.path.startsWith('/sensor-readings');
+    },
     message: {
       success: false,
       error: {
@@ -77,6 +77,34 @@ export function createAuthLimiter(): RateLimitRequestHandler {
 }
 
 /**
+ * Sensör/telemetri rate limiter'ı oluştur.
+ *
+ */
+export function createSensorLimiter(): RateLimitRequestHandler {
+  return rateLimit({
+    windowMs: 60 * 1000, // 1 dakika
+    max: 1200, // kullanıcı başına dakikada 1200 istek (telemetri için bol)
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: shouldSkipRateLimit,
+    // IP yerine kimliği doğrulanmış kullanıcıya göre sınırla.
+    // req.user authenticate middleware'inden gelir (sensör route'u korumalı).
+    keyGenerator: (req): string => {
+      const userId = (req as { user?: { id?: string } }).user?.id;
+      return userId ?? req.ip ?? 'unknown';
+    },
+    message: {
+      success: false,
+      error: {
+        message:
+          'Sensör verisi gönderme hızı çok yüksek, lütfen gönderim sıklığını azaltın',
+        code: 'SENSOR_RATE_LIMIT_EXCEEDED',
+      },
+    },
+  });
+}
+
+/**
  * Geriye dönük uyumluluk için singleton instance'lar.
  *
  * app.ts ve auth.routes.ts henüz factory pattern'e geçmedi — singleton
@@ -85,3 +113,4 @@ export function createAuthLimiter(): RateLimitRequestHandler {
  */
 export const generalLimiter = createGeneralLimiter();
 export const authLimiter = createAuthLimiter();
+export const sensorLimiter = createSensorLimiter();

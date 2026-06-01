@@ -4,7 +4,7 @@ import { analysisEventBus, emitBatchForAnalysis } from '../src/events/analysisEv
 import type { AnalysisInput } from '../src/analysis/types.js';
 
 /**
- * Faz İyileştirme — Batch Analiz Birim Testleri
+ * Batch Analiz Birim Testleri
  *
  * emitBatchForAnalysis'in akıllı davranışını doğrular:
  *  - Canlı broadcast: HER okuma için bir event

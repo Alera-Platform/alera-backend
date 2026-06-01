@@ -13,7 +13,7 @@ const options: swaggerJsdoc.Options = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: 'SENTINEL API',
+      title: 'Alera API',
       version: '1.0.0',
       description:
         'Mobil Güvenlik ve Davranış Analizi Platformu — Backend REST API.\n\n' +

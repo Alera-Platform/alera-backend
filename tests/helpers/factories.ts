@@ -147,16 +147,20 @@ export function authedRequest(
 }
 
 /**
- * Düşme darbesi seviyesinde ivmeölçer verisi oluştur.
- * x=5, y=10, z=28 → magnitude ≈ 30.04 m/s² (FALL_THRESHOLD=25'in üzerinde)
+ * Düşme darbesi seviyesinde TEK ivmeölçer okuması.
+ * x=5, y=10, z=28 → magnitude ≈ 30.04 m/s² (FALL_THRESHOLD=25 üzeri).
+ *
+ * NOT: Tek başına bu okuma artık alarm üretmez — yeni çok-fazlı mantık
+ * doğrulayıcı kanıt (serbest düşüş veya darbe+hareket) ister. Gerçek
+ * düşme simülasyonu için fallSequence() kullanın.
  */
 export function fallReadingData(): { x: number; y: number; z: number } {
   return { x: 5, y: 10, z: 28 };
 }
 
 /**
- * Şiddetli düşme (kritik) seviyesinde ivmeölçer verisi.
- * magnitude ≈ 50 m/s² (CRITICAL=40 üzerinde)
+ * Şiddetli düşme (kritik) seviyesinde TEK ivmeölçer okuması.
+ * magnitude ≈ 50 m/s² (CRITICAL=40 üzeri).
  */
 export function criticalFallReadingData(): {
   x: number;
@@ -164,6 +168,57 @@ export function criticalFallReadingData(): {
   z: number;
 } {
   return { x: 20, y: 30, z: 30 };
+}
+
+/**
+ * GERÇEK DÜŞME İMZASI — çok fazlı okuma dizisi (batch).
+ *
+ * Yeni fall-detector serbest düşüş + darbe imzası arar. Bu fixture gerçek
+ * bir düşmeyi simüle eder:
+ *   1. Normal hareket (öncesi)
+ *   2. SERBEST DÜŞÜŞ: |a| ~0'a yaklaşır (ağırlıksızlık)
+ *   3. DARBE: yüksek tepe
+ *
+ * @param impactData darbe okumasının ham verisi (varsayılan: orta darbe)
+ */
+export function fallSequence(
+  impactData: { x: number; y: number; z: number } = { x: 5, y: 10, z: 28 },
+  startTime: Date = new Date(Date.now() - 2000),
+): Array<{
+  sensorType: 'accelerometer';
+  timestamp: string;
+  data: { x: number; y: number; z: number };
+}> {
+  const t = startTime.getTime();
+  const mk = (
+    offsetMs: number,
+    data: { x: number; y: number; z: number },
+  ) => ({
+    sensorType: 'accelerometer' as const,
+    timestamp: new Date(t + offsetMs).toISOString(),
+    data,
+  });
+
+  return [
+    mk(0, { x: 2, y: 3, z: 11 }), // normal hareket
+    mk(100, { x: 3, y: 2, z: 10 }), // hareket
+    mk(200, { x: 0.5, y: 0.4, z: 1.2 }), // SERBEST DÜŞÜŞ (|a| ≈ 1.35)
+    mk(300, { x: 0.3, y: 0.5, z: 1.0 }), // serbest düşüş devam
+    mk(400, impactData), // DARBE
+  ];
+}
+
+/**
+ * Şiddetli (kritik) düşme dizisi — serbest düşüş + kritik darbe.
+ */
+export function criticalFallSequence(
+  startTime: Date = new Date(Date.now() - 2000),
+): Array<{
+  sensorType: 'accelerometer';
+  timestamp: string;
+  data: { x: number; y: number; z: number };
+}> {
+  return fallSequence({ x: 20, y: 30, z: 30 }, startTime); // mag ≈ 47
 }
 
 /**
@@ -185,11 +240,16 @@ export function stillReadingData(): { x: number; y: number; z: number } {
 /**
  * Birden fazla durağan okumayı kronolojik sırayla üret —
  * hareketsizlik (inactivity) testleri için.
+ *
+ * NOT: Yeni inactivity mantığı ZAMAN penceresi (MIN_WINDOW_MS=30sn) VE
+ * minimum örnek yoğunluğu (~150 okuma) ister. Varsayılan aralık 200ms
+ * (~5Hz) seçildi: 200 okuma → 40 saniye span, hem zaman hem yoğunluk
+ * koşulunu karşılar. Düşük varyans (durağan cihaz) simüle edilir.
  */
 export function stillReadingsBatch(
   count: number,
-  startTime: Date = new Date(Date.now() - 60_000),
-  intervalMs = 1100,
+  startTime: Date = new Date(Date.now() - 45_000),
+  intervalMs = 200,
 ): Array<{
   sensorType: 'accelerometer';
   timestamp: string;

@@ -109,6 +109,21 @@ describeOrSkip('Rate Limiting (RATE_LIMIT_TEST_OVERRIDE=true gerekli)', () => {
       expect(apiRes.headers['ratelimit-limit']).toBe('300');
     });
   });
+
+  describe('Sensor Telemetry Limiter (IoT akışı)', () => {
+    it('sensör endpoint genel limitten MUAF — kendi yüksek limiti (1200)', async () => {
+      // Sensör endpoint'i kendi limiterini kullanmalı: 1200, 300 değil.
+      // Auth gerektirir → 401 döner ama rate-limit header'ı sensör
+      // limiter'ından gelir (genel limiterdan değil).
+      const res = await request(app).post('/api/sensor-readings').send({});
+      expect(res.headers['ratelimit-limit']).toBe('1200');
+    });
+
+    it('genel API endpoint hâlâ 300 limitinde (sensör muafiyeti yan etki yapmaz)', async () => {
+      const res = await request(app).get('/api/devices');
+      expect(res.headers['ratelimit-limit']).toBe('300');
+    });
+  });
 });
 
 // Override kapalıyken bile bir test çalışsın ki suite "boş test suite" hatası vermesin

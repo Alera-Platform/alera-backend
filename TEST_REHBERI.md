@@ -1,23 +1,6 @@
-# SENTINEL — Test Mimarisi ve Çalıştırma Rehberi
+# Alera — Test Mimarisi ve Çalıştırma Rehberi
 
 > Bu doküman testleri çalıştırmak için BİLİNMESİ GEREKEN HER ŞEYİ içerir.
-
-## Test Piramidi
-
-```
-                ┌──────────────────────┐
-                │    YÜK TESTLERİ      │       manuel
-                └──────────────────────┘
-              ┌────────────────────────┐
-              │   E2E (Playwright)     │       web/tests/e2e
-              └────────────────────────┘
-          ┌──────────────────────────────┐
-          │   INTEGRATION (gerçek DB)    │     *.integration.test.ts
-          └──────────────────────────────┘
-      ┌────────────────────────────────────┐
-      │       BİRİM TESTLER (Jest)         │   *.unit.test.ts
-      └────────────────────────────────────┘
-```
 
 ## Çalıştırma — Docker (Önerilen)
 
@@ -26,9 +9,6 @@ Backend zaten Docker'da çalışıyorsa, **lokal `npm install`'a gerek YOK**:
 ### Tüm testler
 ```bash
 docker compose --profile test run --rm test-runner
-
-# Daha detaylı çıktılar için
-docker compose --profile test run --rm test-runner npm test -- --verbose 
 ```
 
 İlk çalıştırmada test image build edilir (~2 dk). Sonraki koşular saniyeler.
@@ -101,7 +81,7 @@ npm test  # MONGODB_TEST_URI varsayılan: mongodb://localhost:27017
 | `socket.unit.test.ts` | 10 | JWT handshake |
 | `batchAnalysis.unit.test.ts` | 6 | Batch dedup, peak seçimi |
 
-**Toplam: 82 test, ~5 sn**
+**Toplam: 82 test**
 
 ### Integration Testler (Gerçek MongoDB)
 
@@ -113,19 +93,6 @@ npm test  # MONGODB_TEST_URI varsayılan: mongodb://localhost:27017
 | `socket.integration.test.ts` | Socket.IO oda izolasyonu |
 | `rateLimit.integration.test.ts` | Brute-force koruması |
 | `auth.test.ts` | Auth endpoint'leri |
-
-## E2E Testler
-
-Web tarafında (Playwright):
-
-```bash
-docker compose up -d                # backend ayakta olmalı
-docker compose run --rm seed-test-data
-cd web
-npm install
-npm run test:e2e:install            # ilk seferde Chromium indirir
-npm run test:e2e
-```
 
 ## Yük Testi
 

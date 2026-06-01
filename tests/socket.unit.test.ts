@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { authenticateSocket, type AppSocket } from '../src/sockets/authenticateSocket.js';
 
 /**
- * Faz 4 — Socket Authentication Birim Testleri
+ * Socket Authentication Birim Testleri
  *
  * Bu testler Socket.IO instance'ı kurmadan, sadece middleware'in mantığını
  * test eder. Mock socket objesiyle handshake durumlarını taklit ederiz.

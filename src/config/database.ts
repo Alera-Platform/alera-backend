@@ -2,13 +2,7 @@ import mongoose from 'mongoose';
 import { env } from './env.js';
 import { logger } from '../utils/logger.js';
 
-/**
- * MongoDB bağlantı durumu sabitleri (Mongoose readyState):
- *  0 = disconnected
- *  1 = connected
- *  2 = connecting
- *  3 = disconnecting
- */
+
 export const DB_STATES = {
   DISCONNECTED: 0,
   CONNECTED: 1,

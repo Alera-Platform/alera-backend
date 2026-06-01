@@ -21,8 +21,8 @@ import {
   createTestUser,
   createTestDevice,
   authedRequest,
-  fallReadingData,
-  criticalFallReadingData,
+  fallSequence,
+  criticalFallSequence,
   walkingReadingData,
   stillReadingsBatch,
   resetCounters,
@@ -104,8 +104,8 @@ describe('Sensor Pipeline Integration', () => {
         .post('/api/sensor-readings')
         .send({
           deviceId: device.id,
-          sensorType: 'accelerometer',
-          data: fallReadingData(),
+          // Gerçek düşme imzası: serbest düşüş + orta darbe → HIGH
+          readings: fallSequence(),
         });
 
       await waitForPipeline();
@@ -123,8 +123,8 @@ describe('Sensor Pipeline Integration', () => {
         .post('/api/sensor-readings')
         .send({
           deviceId: device.id,
-          sensorType: 'accelerometer',
-          data: criticalFallReadingData(),
+          // Serbest düşüş + kritik darbe → CRITICAL
+          readings: criticalFallSequence(),
         });
 
       await waitForPipeline();
@@ -132,7 +132,7 @@ describe('Sensor Pipeline Integration', () => {
       const alarm = await Alarm.findOne({ deviceId: device.id });
       expect(alarm).not.toBeNull();
       expect(alarm!.severity).toBe('critical');
-      expect(alarm!.description).toMatch(/şiddetli/i);
+      expect(alarm!.description).toMatch(/düşme/i);
     });
 
     it('alarm metadata düşme bilgisini içerir (magnitude, gForce)', async () => {
@@ -140,8 +140,7 @@ describe('Sensor Pipeline Integration', () => {
         .post('/api/sensor-readings')
         .send({
           deviceId: device.id,
-          sensorType: 'accelerometer',
-          data: fallReadingData(),
+          readings: fallSequence(),
         });
 
       await waitForPipeline();
@@ -157,39 +156,32 @@ describe('Sensor Pipeline Integration', () => {
 
   describe('Cooldown Davranışı (B2)', () => {
     it('aynı cihaz için ardışık düşme okumaları TEK alarm üretir', async () => {
-      // 3 ayrı POST — her biri ayrı düşme okuması
+      // 3 ayrı POST — her biri tam düşme imzası (serbest düşüş + darbe)
       for (let i = 0; i < 3; i++) {
         await authedRequest(app, user.token)
           .post('/api/sensor-readings')
           .send({
             deviceId: device.id,
-            sensorType: 'accelerometer',
-            data: fallReadingData(),
+            readings: fallSequence(),
           });
         await waitForPipeline();
       }
 
       const alarms = await Alarm.find({ deviceId: device.id });
-      // Cooldown nedeniyle yalnızca İLK okuma alarm üretir, sonraki ikisi bastırılır
+      // Cooldown nedeniyle yalnızca İLK düşme alarm üretir, sonrakiler bastırılır
       expect(alarms.length).toBe(1);
     });
 
     it('batch içindeki birden fazla düşme okuması TEK alarm üretir', async () => {
-      // Tek batch içinde 5 ardışık yüksek-ivme okuması
-      const readings = Array.from({ length: 5 }, (_, i) => ({
-        sensorType: 'accelerometer' as const,
-        timestamp: new Date(Date.now() + i * 200).toISOString(),
-        data: fallReadingData(),
-      }));
-
+      // Tek batch içinde tam düşme imzası — peak okuma analiz edilir
       await authedRequest(app, user.token)
         .post('/api/sensor-readings')
-        .send({ deviceId: device.id, readings });
+        .send({ deviceId: device.id, readings: fallSequence() });
 
       await waitForPipeline();
 
       const alarms = await Alarm.find({ deviceId: device.id });
-      // Batch dedup + cooldown → tek alarm (5 değil)
+      // Batch dedup + cooldown → tek alarm
       expect(alarms.length).toBe(1);
     });
 
@@ -198,18 +190,10 @@ describe('Sensor Pipeline Integration', () => {
 
       await authedRequest(app, user.token)
         .post('/api/sensor-readings')
-        .send({
-          deviceId: device.id,
-          sensorType: 'accelerometer',
-          data: fallReadingData(),
-        });
+        .send({ deviceId: device.id, readings: fallSequence() });
       await authedRequest(app, user.token)
         .post('/api/sensor-readings')
-        .send({
-          deviceId: device2.id,
-          sensorType: 'accelerometer',
-          data: fallReadingData(),
-        });
+        .send({ deviceId: device2.id, readings: fallSequence() });
       await waitForPipeline();
 
       const alarmsD1 = await Alarm.countDocuments({ deviceId: device.id });
@@ -221,14 +205,15 @@ describe('Sensor Pipeline Integration', () => {
 
   describe('Hareketsizlik Tespiti', () => {
     it('30+ saniye boyunca durağan veri inactivity alarmı üretir', async () => {
-      // 31 okuma, 31+ saniye yayılı, çok düşük varyans
-      const readings = stillReadingsBatch(31);
+      // 200 okuma × 200ms = 40 saniye span (MIN_WINDOW_MS=30sn + örnek
+      // yoğunluğu koşulunu karşılar), çok düşük varyans
+      const readings = stillReadingsBatch(200);
 
       await authedRequest(app, user.token)
         .post('/api/sensor-readings')
         .send({ deviceId: device.id, readings });
 
-      await waitForPipeline(400); // Inactivity DB sorgusu zaman alabilir
+      await waitForPipeline(600); // Inactivity DB sorgusu zaman alabilir
 
       const alarms = await Alarm.find({ deviceId: device.id });
       const inactivityAlarms = alarms.filter((a) => a.type === 'inactivity');

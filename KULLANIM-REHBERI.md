@@ -1,11 +1,11 @@
-# SENTINEL — Çalıştırma ve Test Rehberi
+# Alera — Çalıştırma ve Test Rehberi
 
 > Bu rehber, projeyi sıfırdan çalıştırıp test etmek için adım adım talimatlar içerir.
 > Docker dışında hiçbir şey kurmana gerek yok.
 
 ---
 
-## 📦 Ön Gereksinimler
+## Ön Gereksinimler
 
 Bilgisayarında şunlar kurulu olmalı:
 
@@ -16,7 +16,7 @@ Docker Desktop'ın **çalışır durumda** olduğundan emin ol (sistem tepsisind
 
 ---
 
-## 🚀 1. BÖLÜM — Backend'i Başlatma
+## 1. BÖLÜM — Backend'i Başlatma
 
 ### Adım 1.1 — Backend klasörüne gir
 
@@ -70,7 +70,7 @@ http://localhost:3000/health
 
 ---
 
-## 📋 2. BÖLÜM — Logları Görme
+## 2. BÖLÜM — Logları Görme
 
 Docker arka planda çalıştığı için terminal çıktısını otomatik göremezsin. Görmek için:
 
@@ -114,10 +114,7 @@ docker compose logs mongodb
 
 ---
 
-## 👤 3. BÖLÜM — Admin ve Test Verisi Oluşturma
-
-> **ÖNEMLİ:** Eski `npm run seed:admin` komutu Docker ile çalışmaz — o komut lokal kurulum içindi.
-> Docker'da aşağıdaki komutları kullan.
+## 3. BÖLÜM — Admin ve Test Verisi Oluşturma
 
 Backend ayaktayken (Adım 1.2'yi yaptıysan), yeni bir terminal aç, `backend` klasöründe ol:
 
@@ -156,7 +153,7 @@ ADMIN_EMAIL=kendi@mail.com ADMIN_PASSWORD=Sifre1Guvenli docker compose run --rm 
 
 ---
 
-## 🌐 4. BÖLÜM — Web Panelini Başlatma
+## 4. BÖLÜM — Web Panelini Başlatma
 
 Yeni bir terminal aç, `web` klasörüne gir:
 
@@ -173,7 +170,7 @@ Adım 3'te oluşturduğun bilgilerle giriş yap:
 
 ---
 
-## 📱 5. BÖLÜM — Mobil Uygulamayı Başlatma
+## 5. BÖLÜM — Mobil Uygulamayı Başlatma
 
 Yeni bir terminal aç, `mobile` klasörüne gir:
 
@@ -196,7 +193,7 @@ Açılan QR kodu telefondaki **Expo Go** uygulamasıyla tara.
 
 ---
 
-## 🧪 6. BÖLÜM — Sistemi Test Etme
+## 6. BÖLÜM — Sistemi Test Etme
 
 ### Test 1 — Web panelinde giriş
 
@@ -223,7 +220,7 @@ Buradan tüm API endpoint'lerini tarayıcıdan deneyebilirsin.
 
 ---
 
-## 🛑 7. BÖLÜM — Durdurma ve Temizleme
+## 7. BÖLÜM — Durdurma ve Temizleme
 
 ### Backend'i durdur (veriler korunur)
 
@@ -246,7 +243,7 @@ Sıfırdan başlamak istersen bunu kullan, sonra Adım 1.2 ve 3'ü tekrarla.
 
 ---
 
-## 🔧 8. BÖLÜM — Sorun Giderme
+## 8. BÖLÜM — Sorun Giderme
 
 ### "Backend çalışmıyor / health açılmıyor"
 
@@ -290,7 +287,7 @@ docker compose up -d --build
 
 ---
 
-## 📞 Hızlı Komut Özeti
+## Hızlı Komut Özeti
 
 | Ne yapmak istiyorsun | Komut |
 |----------------------|-------|

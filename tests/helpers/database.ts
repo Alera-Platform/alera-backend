@@ -3,23 +3,6 @@ import mongoose from 'mongoose';
 /**
  * Test Database Helper
  *
- * MİMARİ KARARI:
- *
- * Önceki sürüm mongodb-memory-server kullanıyordu. Bu paket Alpine Linux'ta
- * resmi olarak DESTEKLENMİYOR (musl libc / glibc uyumsuzluğu) ve postinstall
- * lifecycle'da binary indirdiği için Docker build'lerinde HANG durumuna
- * neden oluyordu. Production-grade çözüm:
- *
- *   Gerçek bir MongoDB servisi (docker-compose) + her test suite kendi
- *   veritabanı adıyla izole edilir.
- *
- * AVANTAJLARI:
- *  - Üretim ortamına IDENTIK davranış (gerçek MongoDB özellikleri)
- *  - Reproducible (lokal, Docker, CI hepsinde aynı)
- *  - Alpine bağımlılığı yok
- *  - npm install lifecycle'da hiç external download yok
- *  - Time Series Collection, Transactions vs. gerçek davranır
- *
  * KULLANIM:
  *  - Lokal: MongoDB lokal kurulu olmalı VEYA docker compose up -d mongodb
  *  - Docker: docker compose --profile test ... otomatik mongo-test başlatır

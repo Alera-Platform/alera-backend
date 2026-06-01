@@ -14,13 +14,10 @@ import {
  *  - granularity: 'seconds'
  *
  * Bu yapı:
- *  + Disk kullanımını ciddi şekilde azaltır (~5-10x)
+ *  + Disk kullanımını ciddi şekilde azaltır 
  *  + Time range sorgularını hızlandırır
  *  + İndex'leme yükünü düşürür
  *
- * NOT: Time series koleksiyonlarında doküman güncellenemez ve silinemez
- * (Mongo 7'de sınırlı destek var ama önerilmez).
- * Veri yalnızca insert ve sorgu içindir.
  */
 
 export interface SensorReadingMeta {

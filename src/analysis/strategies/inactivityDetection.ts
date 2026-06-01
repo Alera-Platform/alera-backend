@@ -2,6 +2,7 @@ import { SENSOR_TYPES, type SensorType } from '../../types/sensor.js';
 import { ALARM_TYPES, ALARM_SEVERITIES } from '../../types/alarm.js';
 import { magnitude3D, variance } from '../utils.js';
 import { env } from '../../config/env.js';
+import { logger } from '../../utils/logger.js';
 import type {
   AnalysisStrategy,
   AnalysisInput,
@@ -48,7 +49,9 @@ export class InactivityDetectionStrategy implements AnalysisStrategy {
 
     const windowSize = env.INACTIVITY_WINDOW_SIZE;
 
-    // Bu okumadan önceki N-1 okumayı çek (current = N. okuma)
+    // Bu okumadan önceki okumaları çek (current = son okuma).
+    // windowSize yeterince büyük seçilir ki MIN_WINDOW_MS zaman penceresini
+    // kapsasın (örnekleme hızı × süre + marj).
     const previous = await context.fetchRecentReadings(
       input.deviceId,
       SENSOR_TYPES.ACCELEROMETER,
@@ -59,15 +62,50 @@ export class InactivityDetectionStrategy implements AnalysisStrategy {
     // Mevcut okumayı da pencereye dahil et
     const window = [...previous, input];
 
-    // Yeterli okuma yoksa → analiz yapma (graceful degradation)
-    if (window.length < windowSize) return null;
-
-    // Pencere zamansal olarak yeterince geniş mi?
     const oldest = window[0]!.timestamp.getTime();
     const newest = window[window.length - 1]!.timestamp.getTime();
     const spanMs = newest - oldest;
 
-    if (spanMs < env.INACTIVITY_MIN_WINDOW_MS) return null;
+    // GÖZLEMLENEBİLİRLİK: her analiz denemesinin durumunu logla.
+    // Test sırasında "neden alarm yok" sorusunu yanıtlanabilir kılar.
+    // (debug seviyesi — production'da LOG_LEVEL=info ise görünmez)
+    const deviceIdStr = input.deviceId.toString();
+
+    // Pencere zamansal olarak yeterince geniş mi? (ASIL KRİTER)
+    if (spanMs < env.INACTIVITY_MIN_WINDOW_MS) {
+      logger.debug(
+        {
+          detector: this.name,
+          deviceId: deviceIdStr,
+          stage: 'span_too_short',
+          spanMs,
+          requiredMs: env.INACTIVITY_MIN_WINDOW_MS,
+          windowReadings: window.length,
+        },
+        'Hareketsizlik: zaman penceresi henüz yeterli değil',
+      );
+      return null;
+    }
+
+    // Örnek yoğunluğu makul mü?
+    const minSamples = Math.max(
+      2,
+      Math.floor(env.INACTIVITY_MIN_WINDOW_MS / 200),
+    );
+    if (window.length < minSamples) {
+      logger.debug(
+        {
+          detector: this.name,
+          deviceId: deviceIdStr,
+          stage: 'too_few_samples',
+          windowReadings: window.length,
+          minSamples,
+          spanMs,
+        },
+        'Hareketsizlik: zaman yeterli ama örnek sayısı düşük (sensör boşluğu?)',
+      );
+      return null;
+    }
 
     // Magnitude'ları hesapla, varyansı bul
     const mags = window.map((r) =>
@@ -75,9 +113,37 @@ export class InactivityDetectionStrategy implements AnalysisStrategy {
     );
     const v = variance(mags);
 
-    if (v >= env.INACTIVITY_VARIANCE_THRESHOLD) return null;
+    if (v >= env.INACTIVITY_VARIANCE_THRESHOLD) {
+      logger.debug(
+        {
+          detector: this.name,
+          deviceId: deviceIdStr,
+          stage: 'variance_too_high',
+          variance: Number(v.toFixed(6)),
+          threshold: env.INACTIVITY_VARIANCE_THRESHOLD,
+          spanMs,
+          windowReadings: window.length,
+        },
+        'Hareketsizlik: varyans eşiğin üstünde (cihaz hareketli veya gürültülü)',
+      );
+      return null;
+    }
 
     const durationSec = Math.round(spanMs / 1000);
+
+    // BAŞARILI TESPİT — bilgi seviyesinde logla (her zaman görünür)
+    logger.info(
+      {
+        detector: this.name,
+        deviceId: deviceIdStr,
+        stage: 'detected',
+        variance: Number(v.toFixed(6)),
+        threshold: env.INACTIVITY_VARIANCE_THRESHOLD,
+        durationSec,
+        windowReadings: window.length,
+      },
+      'Hareketsizlik TESPİT EDİLDİ',
+    );
 
     return {
       alarmType: ALARM_TYPES.INACTIVITY,

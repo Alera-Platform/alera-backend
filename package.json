@@ -1,5 +1,5 @@
 {
-  "name": "mobil-guvenlik-platformu-backend",
+  "name": "alera-backend",
   "version": "1.0.0",
   "description": "Mobil Güvenlik ve Davranış Analizi Platformu - Backend (Node.js + Express + TypeScript)",
   "main": "dist/server.js",

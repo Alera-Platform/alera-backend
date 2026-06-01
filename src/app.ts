@@ -11,7 +11,7 @@ import authRoutes from './routes/auth.routes.js';
 import deviceRoutes from './routes/device.routes.js';
 import sensorRoutes from './routes/sensor.routes.js';
 import alarmRoutes from './routes/alarm.routes.js';
-import { generalLimiter } from './middleware/rateLimiter.js';
+import { generalLimiter, sensorLimiter } from './middleware/rateLimiter.js';
 import {
   errorHandler,
   notFoundHandler,
@@ -76,11 +76,19 @@ export function createApp(): Express {
     '/api-docs',
     swaggerUi.serve,
     swaggerUi.setup(swaggerSpec, {
-      customSiteTitle: 'SENTINEL API Dokümantasyonu',
+      customSiteTitle: 'Alera API Dokümantasyonu',
     }),
   );
 
-  // 6) Rate limiting — tüm /api istekleri
+  // 6) Rate limiting
+  //
+  // Sensör telemetrisi GENEL limiterdan MUAFTIR ve kendi (cihaz/kullanıcı
+  // bazlı, yüksek tavanlı) limiterini kullanır. Bu sıralama önemlidir:
+  // sensör limiter'ı genel '/api' kuralından ÖNCE bağlanır, böylece
+  // sürekli telemetri akışı genel brute-force tavanına takılmaz.
+  app.use('/api/sensor-readings', sensorLimiter);
+
+  // Diğer tüm /api istekleri için genel tavan (CRUD, sorgu vb.)
   app.use('/api', generalLimiter);
 
   // 7) Route'lar

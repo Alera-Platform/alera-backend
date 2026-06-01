@@ -6,6 +6,7 @@ import { InactivityDetectionStrategy } from '../src/analysis/strategies/inactivi
 import { AnalysisRegistry } from '../src/analysis/registry.js';
 import { SENSOR_TYPES } from '../src/types/sensor.js';
 import { ALARM_TYPES, ALARM_SEVERITIES } from '../src/types/alarm.js';
+import { env } from '../src/config/env.js';
 import type {
   AnalysisInput,
   AnalysisContext,
@@ -13,7 +14,7 @@ import type {
 } from '../src/analysis/types.js';
 
 /**
- * Faz 3 — Analiz Motoru Birim Testleri
+ * Analiz Motoru Birim Testleri
  *
  * Bu testler DB GEREKTİRMEZ. Saf fonksiyonel davranışları doğrular.
  * Algoritmalar deterministik olduğu için sonuçlar matematiksel olarak öngörülebilir.
@@ -166,30 +167,111 @@ describe('FallDetectionStrategy', () => {
       expect(result).toBeNull();
     });
 
-    it('düşme ivmesinde (>25 m/s²) FALL alarmı üretir', async () => {
-      // |5, 10, 28| ≈ 30.15 → eşik üstü
+    it('serbest düşüş + ORTA darbe → HIGH (kritik değil)', async () => {
+      // Serbest düşüş + orta darbe (mag≈30, kritik 40 altı) → HIGH severity.
+      const freeFallContext = {
+        async fetchRecentReadings() {
+          return [
+            makeInput({ x: 0.5, y: 0.5, z: 1.5 }), // |a| ≈ 1.66 → serbest düşüş
+            makeInput({ x: 1, y: 1, z: 2 }), // |a| ≈ 2.45
+            makeInput({ x: 8, y: 5, z: 9 }), // toparlanma
+          ];
+        },
+      };
+      // |5, 10, 28| ≈ 30.15 → darbe eşiği üstü ama kritik altı
       const result = await strategy.analyze(
         makeInput({ x: 5, y: 10, z: 28 }),
-        emptyContext,
+        freeFallContext,
       );
       expect(result).not.toBeNull();
       expect(result?.alarmType).toBe(ALARM_TYPES.FALL);
       expect(result?.severity).toBe(ALARM_SEVERITIES.HIGH);
+      expect(
+        (result?.metadata as { freeFallDetected: boolean }).freeFallDetected,
+      ).toBe(true);
     });
 
-    it('kritik darbede (>40 m/s²) CRITICAL severity üretir', async () => {
-      // |10, 20, 35| = sqrt(100+400+1225) ≈ 40.9
+    it('serbest düşüş + KRİTİK darbe → CRITICAL', async () => {
+      // Serbest düşüş + kritik darbe (mag>40) → CRITICAL severity.
+      const freeFallContext = {
+        async fetchRecentReadings() {
+          return [
+            makeInput({ x: 0.5, y: 0.5, z: 1.5 }), // serbest düşüş
+            makeInput({ x: 1, y: 1, z: 2 }),
+          ];
+        },
+      };
+      // |20, 30, 30| ≈ 47 → kritik eşik üstü
       const result = await strategy.analyze(
-        makeInput({ x: 10, y: 20, z: 35 }),
-        emptyContext,
+        makeInput({ x: 20, y: 30, z: 30 }),
+        freeFallContext,
       );
+      expect(result).not.toBeNull();
       expect(result?.severity).toBe(ALARM_SEVERITIES.CRITICAL);
     });
 
-    it('metadata içinde magnitude ve threshold döner', async () => {
+    it('serbest düşüş yok + kritik darbe + öncesi hareketli → HIGH (olası düşme)', async () => {
+      // Serbest düşüş yakalanamadı ama kritik darbe + öncesinde hareket.
+      // Artık CRITICAL değil HIGH — serbest düşüş kanıtı olmadan kesin değil.
+      const movingContext = {
+        async fetchRecentReadings() {
+          return [
+            makeInput({ x: 5, y: 8, z: 12 }), // |a| ≈ 15.4 (hareketli)
+            makeInput({ x: 10, y: 6, z: 14 }), // |a| ≈ 18.5
+            makeInput({ x: 3, y: 4, z: 16 }), // |a| ≈ 16.8
+          ];
+        },
+      };
+      // |10, 20, 35| ≈ 40.9 → kritik eşik üstü
+      const result = await strategy.analyze(
+        makeInput({ x: 10, y: 20, z: 35 }),
+        movingContext,
+      );
+      expect(result).not.toBeNull();
+      expect(result?.severity).toBe(ALARM_SEVERITIES.HIGH);
+    });
+
+    it('orta darbe + serbest düşüş yok + öncesi sabit → FALSE POSITIVE elenir', async () => {
+      // Masaya telefon bırakma / sabit cihaza vurma senaryosu:
+      // darbe orta (30), serbest düşüş yok, öncesi tamamen sabit.
+      const stillContext = {
+        async fetchRecentReadings() {
+          return [
+            makeInput({ x: 0, y: 0, z: 9.81 }),
+            makeInput({ x: 0, y: 0, z: 9.81 }),
+            makeInput({ x: 0, y: 0, z: 9.82 }),
+          ];
+        },
+      };
       const result = await strategy.analyze(
         makeInput({ x: 5, y: 10, z: 28 }),
+        stillContext,
+      );
+      // Serbest düşüş yok + öncesi sabit → alarm YOK
+      expect(result).toBeNull();
+    });
+
+    it('aşırı yüksek darbe AMA serbest düşüş/hareket yok → FALSE POSITIVE elenir', async () => {
+      // Faz 1: "aşırı darbe tek başına bildirilir" kuralı KALDIRILDI.
+      // Telefonu sert sallamak/çarpmak 60+ m/s² üretebilir; serbest düşüş
+      // veya öncesi-hareket bağlamı yoksa düşme sayılmaz.
+      // |40, 30, 40| ≈ 64 → çok yüksek ama bağlamsız → alarm YOK
+      const result = await strategy.analyze(
+        makeInput({ x: 40, y: 30, z: 40 }),
         emptyContext,
+      );
+      expect(result).toBeNull();
+    });
+
+    it('metadata içinde magnitude, confidence ve threshold döner', async () => {
+      const freeFallContext = {
+        async fetchRecentReadings() {
+          return [makeInput({ x: 0.5, y: 0.5, z: 1.5 })];
+        },
+      };
+      const result = await strategy.analyze(
+        makeInput({ x: 5, y: 10, z: 28 }),
+        freeFallContext,
       );
       expect(result?.metadata).toMatchObject({
         algorithm: 'fall-detector',
@@ -199,6 +281,9 @@ describe('FallDetectionStrategy', () => {
         30.149,
         2,
       );
+      expect(
+        (result?.metadata as { confidence: string }).confidence,
+      ).toBeDefined();
     });
 
     it('yanlış sensör tipi gelirse null döner (savunma)', async () => {
@@ -230,7 +315,7 @@ describe('InactivityDetectionStrategy', () => {
 
   describe('analyze', () => {
     it('yeterli history yoksa null döner', async () => {
-      // Sadece 5 okumayla pencere dolmaz (30 gerekli)
+      // Sadece 5 okumayla pencere dolmaz (WINDOW_SIZE gerekli)
       const history = Array.from({ length: 5 }, (_, i) =>
         makeInput({ x: 0, y: 0, z: 9.81 }, Date.now() - i * 1000),
       );
@@ -242,10 +327,11 @@ describe('InactivityDetectionStrategy', () => {
     });
 
     it('zamansal pencere çok kısaysa null döner', async () => {
-      // 30 okuma ama hepsi son 1 saniyede — anlamlı değil
+      // Pencere dolu ama hepsi son ~1 saniyede — anlamlı değil (MIN_WINDOW_MS)
       const now = Date.now();
-      const history = Array.from({ length: 29 }, (_, i) =>
-        makeInput({ x: 0, y: 0, z: 9.81 }, now - 1000 + i * 30),
+      const count = env.INACTIVITY_WINDOW_SIZE - 1;
+      const history = Array.from({ length: count }, (_, i) =>
+        makeInput({ x: 0, y: 0, z: 9.81 }, now - 1000 + i * (1000 / count)),
       );
       const result = await strategy.analyze(
         makeInput({ x: 0, y: 0, z: 9.81 }, now),
@@ -255,12 +341,14 @@ describe('InactivityDetectionStrategy', () => {
     });
 
     it('uzun süre durağan cihazda alarm üretir', async () => {
-      // 30 okuma, 60 saniye boyunca, varyans çok düşük
+      // Pencereyi dolduracak kadar okuma, 60 saniyeye yayılı, varyans düşük
       const now = Date.now();
-      const history = Array.from({ length: 29 }, (_, i) =>
+      const count = env.INACTIVITY_WINDOW_SIZE - 1;
+      const span = 60_000;
+      const history = Array.from({ length: count }, (_, i) =>
         makeInput(
           { x: 0.01, y: 0.01, z: 9.81 + (i % 2) * 0.001 }, // çok düşük varyans
-          now - 60_000 + i * 2_000,
+          now - span + i * (span / count),
         ),
       );
       const current = makeInput({ x: 0.01, y: 0.01, z: 9.81 }, now);
@@ -275,16 +363,46 @@ describe('InactivityDetectionStrategy', () => {
       expect(result?.severity).toBe(ALARM_SEVERITIES.MEDIUM);
     });
 
+    it('AZ okuma ama YETERLİ zaman span → alarm üretir (örnekleme-hızı bağımsız)', async () => {
+      // KÖK NEDEN REGRESYON TESTİ:
+      // Eskiden "tam WINDOW_SIZE okuma" şartı vardı; 10Hz'de 150 okuma
+      // sadece 15sn span ettiği için 30sn koşulu hiç sağlanmaz, alarm
+      // HİÇ gelmezdi. Yeni mantık ZAMAN-tabanlı: 30sn'yi aşan, makul
+      // yoğunlukta (ama WINDOW_SIZE'tan az) bir pencere de tetiklemeli.
+      const now = Date.now();
+      // 40 saniyeye yayılı 200 okuma (5Hz) — WINDOW_SIZE(400)'ten AZ ama
+      // zaman penceresi 30sn'yi aşıyor ve yoğunluk yeterli.
+      const span = 40_000;
+      const count = 200;
+      const history = Array.from({ length: count - 1 }, (_, i) =>
+        makeInput(
+          { x: 0.01, y: 0.01, z: 9.81 + (i % 2) * 0.001 },
+          now - span + i * (span / count),
+        ),
+      );
+      const current = makeInput({ x: 0.01, y: 0.01, z: 9.81 }, now);
+
+      const result = await strategy.analyze(
+        current,
+        makeContextWithHistory(history),
+      );
+
+      expect(result).not.toBeNull();
+      expect(result?.alarmType).toBe(ALARM_TYPES.INACTIVITY);
+    });
+
     it('yürüyüş benzeri varyansta alarm üretmez', async () => {
       const now = Date.now();
-      const history = Array.from({ length: 29 }, (_, i) =>
+      const count = env.INACTIVITY_WINDOW_SIZE - 1;
+      const span = 60_000;
+      const history = Array.from({ length: count }, (_, i) =>
         makeInput(
           {
             x: Math.sin(i) * 3,
             y: Math.cos(i) * 3,
             z: 9.81 + Math.sin(i * 2) * 5,
           },
-          now - 60_000 + i * 2_000,
+          now - span + i * (span / count),
         ),
       );
       const current = makeInput({ x: 3, y: 2, z: 14 }, now);
@@ -299,8 +417,10 @@ describe('InactivityDetectionStrategy', () => {
 
     it('metadata içinde varyans ve pencere bilgisi döner', async () => {
       const now = Date.now();
-      const history = Array.from({ length: 29 }, (_, i) =>
-        makeInput({ x: 0, y: 0, z: 9.81 }, now - 60_000 + i * 2_000),
+      const count = env.INACTIVITY_WINDOW_SIZE - 1;
+      const span = 60_000;
+      const history = Array.from({ length: count }, (_, i) =>
+        makeInput({ x: 0, y: 0, z: 9.81 }, now - span + i * (span / count)),
       );
       const current = makeInput({ x: 0, y: 0, z: 9.81 }, now);
 
@@ -311,7 +431,7 @@ describe('InactivityDetectionStrategy', () => {
 
       expect(result?.metadata).toMatchObject({
         algorithm: 'inactivity-detector',
-        windowSize: 30,
+        windowSize: env.INACTIVITY_WINDOW_SIZE,
       });
       expect(
         (result?.metadata as { variance: number }).variance,
@@ -344,9 +464,16 @@ describe('AnalysisRegistry', () => {
     const registry = new AnalysisRegistry();
     registry.register(new FallDetectionStrategy());
 
+    // Serbest düşüş context'i — yeni çok-fazlı mantıkta gerçek düşme imzası
+    const freeFallContext = {
+      async fetchRecentReadings() {
+        return [makeInput({ x: 0.5, y: 0.5, z: 1.5 })]; // serbest düşüş
+      },
+    };
+
     const results = await registry.analyze(
-      makeInput({ x: 5, y: 10, z: 28 }), // düşme
-      emptyContext,
+      makeInput({ x: 5, y: 10, z: 28 }), // darbe
+      freeFallContext,
     );
 
     expect(results.length).toBe(1);
@@ -381,9 +508,15 @@ describe('AnalysisRegistry', () => {
     registry.register(broken);
     registry.register(new FallDetectionStrategy());
 
+    // Gerçek düşme imzası: serbest düşüş context + kritik darbe.
+    const freeFallContext = {
+      async fetchRecentReadings() {
+        return [makeInput({ x: 0.5, y: 0.5, z: 1.5 })]; // serbest düşüş
+      },
+    };
     const results = await registry.analyze(
-      makeInput({ x: 5, y: 10, z: 28 }),
-      emptyContext,
+      makeInput({ x: 20, y: 30, z: 30 }), // |a| ≈ 47 kritik darbe
+      freeFallContext,
     );
 
     // Broken fail oldu ama fall-detector sonucu hâlâ var

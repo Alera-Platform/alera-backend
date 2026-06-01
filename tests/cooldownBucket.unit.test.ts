@@ -1,4 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
+import { env } from '../src/config/env.js';
 
 /**
  * COOLDOWN BUCKET BİRİM TESTLERİ
@@ -7,15 +8,19 @@ import { describe, it, expect } from '@jest/globals';
  * Aynı (deviceId, type, zaman penceresi) için her zaman aynı anahtar
  * üretilirse → MongoDB unique index spam koruması sağlam çalışır.
  *
- * Helper fonksiyonu burada birebir kopyalanıyor — alarm.service.ts'teki
- * private bir fonksiyon ama mantığı kritik. Davranış değişirse bu test
- * uyumsuzluğu hemen yakalar.
+ * Sabitler env'den okunur (prod ile senkron kalır): düşme cooldown'u
+ * kısa (anlık olay), inactivity cooldown'u uzun (sürekli durum).
  */
 
-const COOLDOWN_MS = 15_000;
+const COOLDOWN_MS = env.ALARM_COOLDOWN_MS;
+const INACTIVITY_COOLDOWN_MS = env.INACTIVITY_COOLDOWN_MS;
+
+function cooldownMsForType(type: string): number {
+  return type === 'inactivity' ? INACTIVITY_COOLDOWN_MS : COOLDOWN_MS;
+}
 
 function makeBucket(deviceId: string, type: string, ts: Date): string {
-  const idx = Math.floor(ts.getTime() / COOLDOWN_MS);
+  const idx = Math.floor(ts.getTime() / cooldownMsForType(type));
   return `${deviceId}:${type}:${idx}`;
 }
 
@@ -51,11 +56,12 @@ describe('Cooldown Bucket Mantığı', () => {
   });
 
   it('5 ardışık çağrı (batch içi) → hepsi aynı bucket', () => {
-    const base = 1700000000000;
+    // Bucket başlangıcına hizala ki 5×200ms tek pencerede kalsın (sınır riski yok)
+    const base = Math.floor(1700000000000 / COOLDOWN_MS) * COOLDOWN_MS;
     const buckets = Array.from({ length: 5 }, (_, i) =>
       makeBucket(deviceA, 'fall', new Date(base + i * 200)), // 200ms aralıkla
     );
-    // Hepsi aynı 15 saniyelik pencerede → hepsi aynı bucket
+    // Hepsi aynı cooldown penceresinde → hepsi aynı bucket
     const unique = new Set(buckets);
     expect(unique.size).toBe(1);
   });
@@ -73,5 +79,40 @@ describe('Cooldown Bucket Mantığı', () => {
   it('bucket anahtarı string formatı tutarlı', () => {
     const b = makeBucket(deviceA, 'fall', new Date(1700000000000));
     expect(b).toMatch(/^[a-f0-9]{24}:fall:\d+$/);
+  });
+
+  describe('Tipe-göre cooldown (inactivity vs fall)', () => {
+    it('inactivity, fall cooldown penceresinden daha uzundur', () => {
+      // İki olay, fall cooldown'unun üstünde ama inactivity'nin altında
+      // bir aralıkla: fall AYRI bucket'a, inactivity AYNI bucket'a düşer.
+      // t1, inactivity bucket başına hizalı → t2 hâlâ aynı inactivity penceresinde.
+      const t1 =
+        Math.floor(1700000000000 / env.INACTIVITY_COOLDOWN_MS) *
+        env.INACTIVITY_COOLDOWN_MS;
+      const t2 = t1 + env.ALARM_COOLDOWN_MS + 5_000; // fall penceresini aşar
+
+      const fallA = makeBucket(deviceA, 'fall', new Date(t1));
+      const fallB = makeBucket(deviceA, 'fall', new Date(t2));
+      expect(fallA).not.toBe(fallB); // fall: pencere aşıldı → ayrı
+
+      const inactA = makeBucket(deviceA, 'inactivity', new Date(t1));
+      const inactB = makeBucket(deviceA, 'inactivity', new Date(t2));
+      expect(inactA).toBe(inactB); // inactivity: 60sn içinde → aynı
+    });
+
+    it('inactivity 60sn sonra yeni bucket → periyodik yeniden tetikleme', () => {
+      // Sürekli sabit kalan cihaz: 60 saniye sonra yeni bucket açılır,
+      // böylece hareketsizlik alarmı periyodik olarak yeniden üretilir.
+      // ESKİ BUG: 15sn cooldown ile pencere (30sn) uyumsuzluğu tutarsız
+      // tetikleme yaratıyordu.
+      const t1 = 1700000000000;
+      const a = makeBucket(deviceA, 'inactivity', new Date(t1));
+      const b = makeBucket(
+        deviceA,
+        'inactivity',
+        new Date(t1 + INACTIVITY_COOLDOWN_MS + 1),
+      );
+      expect(a).not.toBe(b);
+    });
   });
 });

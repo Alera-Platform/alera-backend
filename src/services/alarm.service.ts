@@ -5,6 +5,7 @@ import { ROLES } from '../types/auth.js';
 import { env } from '../config/env.js';
 import {
   ALARM_STATUSES,
+  ALARM_TYPES,
   type AlarmType,
   type AlarmSeverity,
   type AlarmStatus,
@@ -37,25 +38,35 @@ export interface CreateAlarmInput {
  * Aynı (deviceId, type, zaman penceresi) içine düşen iki çağrı aynı
  * anahtarı üretir. Unique index sayesinde yalnızca ilki DB'ye yazılabilir.
  *
- * Zaman penceresi: floor(triggeredAt_ms / ALARM_COOLDOWN_MS) ile hesaplanır.
- * Örneğin COOLDOWN_MS=15000 ise: her 15 saniyelik dilim ayrı bucket.
+ * Zaman penceresi alarm TİPİNE göre değişir:
+ *  - Düşme (fall): ANLIK olay → kısa cooldown (ALARM_COOLDOWN_MS, ör. 15sn).
+ *    Aynı darbe için 5-10 okuma gelir; tekrarları bastırmak yeterli.
+ *  - Hareketsizlik (inactivity): SÜREKLİ durum → uzun cooldown
+ *    (INACTIVITY_COOLDOWN_MS, ör. 60sn). Sabit kalan cihaz her pencerede
+ *    yeniden tetiklenir; kısa cooldown "her 15sn'de bir alarm" spam'i
+ *    yaratırdı. Uzun cooldown periyodik (anlamlı) hatırlatma sağlar.
  *
- * NOT: Bu yaklaşımın bir nüansı vardır — bucket sınırına yakın iki olay
- * (örn. 14.999 sn ve 15.001 sn) AYRI bucket'lara düşebilir. Klasik
- * "geriye doğru sliding window" yaklaşımının race-free olmayan bir
- * türevidir. Pratikte: çoğu spam aynı bucket'a düşer (mobil cihaz
- * batch'leri tek istek = tek timestamp anı). Daha sıkı garanti gerekirse
- * birden fazla bucket'ı toplu kontrol etmek mümkündür.
+ * ESKİ BUG: Tüm tipler aynı ALARM_COOLDOWN_MS kullanıyordu. Bu, inactivity
+ * için pencere süresi (30sn) ile cooldown (15sn) uyumsuzluğu yaratıyor,
+ * tekrar tetiklemeyi tutarsız hale getiriyordu.
+ *
+ * NOT: bucket sınırına yakın iki olay (ör. 14.999 / 15.001 sn) AYRI
+ * bucket'lara düşebilir — bilinen, kabul edilen bir nüans.
  */
+function cooldownMsForType(type: AlarmType): number {
+  return type === ALARM_TYPES.INACTIVITY
+    ? env.INACTIVITY_COOLDOWN_MS
+    : env.ALARM_COOLDOWN_MS;
+}
+
 function makeCooldownBucket(
   deviceId: mongoose.Types.ObjectId,
   type: AlarmType,
   triggeredAt: Date,
 ): string | undefined {
-  if (env.ALARM_COOLDOWN_MS <= 0) return undefined;
-  const bucketIndex = Math.floor(
-    triggeredAt.getTime() / env.ALARM_COOLDOWN_MS,
-  );
+  const cooldownMs = cooldownMsForType(type);
+  if (cooldownMs <= 0) return undefined;
+  const bucketIndex = Math.floor(triggeredAt.getTime() / cooldownMs);
   return `${deviceId.toString()}:${type}:${bucketIndex}`;
 }
 
@@ -118,13 +129,21 @@ export async function createAlarm(
     // alarm zaten yazılmış. Bu beklenen davranış (cooldown koruması).
     const mongoErr = err as { code?: number; codeName?: string };
     if (mongoErr.code === 11000 || mongoErr.codeName === 'DuplicateKey') {
-      logger.debug(
+      // Bastırma KARARI — info seviyesinde, açıkça loglanır. Saha testinde
+      // "ikinci düşme neden alarm üretmedi" sorusunu yanıtlar. Bu, cooldown
+      // penceresi içinde aynı tip için ikinci bir olayın geldiğini gösterir;
+      // beklenen spam koruması davranışıdır.
+      logger.info(
         {
           deviceId: deviceObjId.toString(),
           type: input.type,
           bucket: cooldownBucket,
+          cooldownMs: cooldownMsForType(input.type),
+          triggeredAt: triggeredAt.toISOString(),
+          decision: 'suppressed_cooldown',
         },
-        'Alarm suppressed (cooldown bucket collision)',
+        `Alarm bastırıldı: ${input.type} için cooldown penceresi aktif ` +
+          `(${cooldownMsForType(input.type)}ms). Aynı pencerede ikinci olay.`,
       );
       return null;
     }

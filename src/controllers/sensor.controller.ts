@@ -66,8 +66,11 @@ export async function latestForDevice(
   try {
     const limitRaw = (req.query as { limit?: string }).limit;
     const limit = limitRaw ? Number(limitRaw) : 20;
-    if (Number.isNaN(limit) || limit < 1 || limit > 200) {
-      throw new HttpError(400, 'limit 1-200 arasında olmalıdır');
+    // Üst sınır 600: ivmeölçer ~10Hz örneklendiği için panel grafiği
+    // anlamlı bir zaman penceresi (≈60sn) çizebilmeli. Tek cihaz için
+    // "son N okuma" sorgusu time-series index'iyle verimli kalır.
+    if (Number.isNaN(limit) || limit < 1 || limit > 600) {
+      throw new HttpError(400, 'limit 1-600 arasında olmalıdır');
     }
     const items = await sensorService.getLatestForDevice(
       getCtx(req),
